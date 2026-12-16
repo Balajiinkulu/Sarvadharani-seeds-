@@ -1577,6 +1577,7 @@ if (localStorage.getItem('sds_theme') === 'dark') {
         <div style="font-size:0.8rem; color:var(--text-muted); margin-bottom:14px;">
             A lot groups raw seed of one variety bought from several growers. Drying and processing happen per lot.
         </div>
+        <button type="button" class="btn-inline" onclick="assignLotsToOldPurchases()" style="width:auto; padding:8px 12px; font-size:0.8rem; margin-bottom:10px;">Assign lots to earlier raw purchases</button>
         <form id="seedLotForm" onsubmit="return saveSeedLot(event)">
             <div class="form-grid">
                 <div class="col-2">
@@ -3541,6 +3542,6 @@ if (localStorage.getItem('sds_theme') === 'dark') {
 
 <script src="pdf-engine.js?v=1"></script>
 <script src="pdf-reports.js?v=8"></script>
-<script src="app.js?v=131"></script>
+<script src="app.js?v=132"></script>
 </body>
 </html>

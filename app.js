@@ -1307,9 +1307,12 @@
     // can preview it, and the post handler can then do it.
     function planRpLot() {
         const item = stockItems.find(s => s.id == document.getElementById('rpItem').value);
-        const qtl = rpQuintals();
         if (!item) return null;
-        const date = document.getElementById('rpDate').value;
+        return planLot(item.name, rpQuintals(), document.getElementById('rpDate').value);
+    }
+
+    function planLot(name, qtl, date) {
+        const item = { name };
         const code = varietyCode(item.name);
         const open = seedLots
             .filter(l => varietyCode(l.variety) === code && ['Open', 'Raw In'].includes(lotStatus(l.id)))
@@ -1323,6 +1326,28 @@
         const maxQtl = LOT_MAX_KG.LARGE / 100;
         if (qtl > maxQtl) return { error: `This purchase (${qtl} qtl) is more than the maximum lot size of ${maxQtl} qtl. Enter it as two or more purchases so each fits in a lot.` };
         return { newLotNo: nextLotNumberFor(item.name, date), variety: item.name, date };
+    }
+
+    // Gives a lot to raw purchases entered before lots were automatic, oldest
+    // first, using the same rules as a new purchase.
+    async function assignLotsToOldPurchases() {
+        const todo = transactions.filter(t => t.rawPurchase && !t.lotId)
+            .sort((x, y) => String(x.date).localeCompare(String(y.date)) || x.id - y.id);
+        if (!todo.length) return alert('Every raw purchase already has a lot.');
+        if (!(await confirmAsync(`${todo.length} raw purchase${todo.length === 1 ? ' has' : 's have'} no lot. Assign them to lots automatically, oldest first?`, { okText: 'Assign lots' }))) return;
+        let done = 0, skipped = [];
+        todo.forEach(t => {
+            const name = (t.items && t.items[0] && t.items[0].name) || '';
+            const qtl = Number(t.rawQtl) || 0;
+            const plan = (name && qtl > 0) ? planLot(name, qtl, t.date) : null;
+            if (!plan || plan.error) { skipped.push(t.invNo); return; }
+            const id = applyRpLotPlan(plan);
+            t.lotId = id; t.lotNo = lotById(id).lotNo; done++;
+        });
+        localStorage.setItem('tally_mob_db', JSON.stringify(transactions));
+        syncCloud(); render(); renderSeedLots();
+        alert(`${done} purchase${done === 1 ? '' : 's'} assigned to lots.` +
+            (skipped.length ? `\n\nSkipped (quantity in quintals missing, or larger than one lot): ${skipped.join(', ')}. Open each one and set its lot by hand.` : ''));
     }
 
     // Carries out planRpLot(): creates the lot if needed and returns its id.
