@@ -1308,14 +1308,24 @@
     function planRpLot() {
         const item = stockItems.find(s => s.id == document.getElementById('rpItem').value);
         if (!item) return null;
-        return planLot(item.name, rpQuintals(), document.getElementById('rpDate').value);
+        return planLot(item.name, rpQuintals(), document.getElementById('rpDate').value, document.getElementById('rpParty').value);
     }
 
-    function planLot(name, qtl, date) {
+    // The farmer a lot belongs to: stored on the lot, or for older lots the
+    // vendor of the first raw purchase in it.
+    function lotFarmerId(l) {
+        if (l.farmerId) return String(l.farmerId);
+        const t = transactions.find(x => x.rawPurchase && x.lotId == l.id);
+        return t && t.partyId ? String(t.partyId) : '';
+    }
+
+    // One lot = one variety from one farmer, so the same variety bought from
+    // different farmers gets different lot numbers.
+    function planLot(name, qtl, date, farmerId) {
         const item = { name };
         const code = varietyCode(item.name);
         const open = seedLots
-            .filter(l => varietyCode(l.variety) === code && ['Open', 'Raw In'].includes(lotStatus(l.id)))
+            .filter(l => varietyCode(l.variety) === code && String(farmerId || '') === lotFarmerId(l) && ['Open', 'Raw In'].includes(lotStatus(l.id)))
             .sort((x, y) => String(y.lotNo).localeCompare(String(x.lotNo)));
         const room = open.find(l => {
             const c = lotCapacity(l.id);
@@ -1325,29 +1335,47 @@
         // shortcut: new lots start as Large/Medium (20,000 kg); change the crop category in Seed Lots for small-seeded crops.
         const maxQtl = LOT_MAX_KG.LARGE / 100;
         if (qtl > maxQtl) return { error: `This purchase (${qtl} qtl) is more than the maximum lot size of ${maxQtl} qtl. Enter it as two or more purchases so each fits in a lot.` };
-        return { newLotNo: nextLotNumberFor(item.name, date), variety: item.name, date };
+        return { newLotNo: nextLotNumberFor(item.name, date), variety: item.name, date, farmerId: farmerId ? String(farmerId) : '' };
     }
 
     // Gives a lot to raw purchases entered before lots were automatic, oldest
     // first, using the same rules as a new purchase.
+    // Old purchases may lack rawQtl (entered before it existed): work it out
+    // from the entered line. Bags need a weight, taken from the item master
+    // (packKg or "50 kg" in the name); 0 means unknown.
+    function oldPurchaseQtl(t) {
+        if (Number(t.rawQtl) > 0) return Number(t.rawQtl);
+        const l = t.items && t.items[0]; if (!l) return 0;
+        const u = String(t.rawUnitEntered || l.uom || '').toLowerCase();
+        const qty = Number(l.qty) || 0;
+        if (/^(quintal|qtl|qtls|quintals)$/.test(u)) return qty;
+        if (/^(kg|kgs)$/.test(u)) return qty / 100;
+        const it = stockItems.find(s => s.id == l.itemId);
+        const kg = it && (it.packKg > 0 ? it.packKg : ((/(\d+(?:\.\d+)?)\s*kgs?\b/i.exec(it.name || '') || [])[1] || 0));
+        return kg ? qty * Number(kg) / 100 : 0;
+    }
+
     async function assignLotsToOldPurchases() {
-        const todo = transactions.filter(t => t.rawPurchase && !t.lotId)
+        const todo = transactions.filter(t => (t.rawPurchase || t.type === 'RawPurchase') && !t.lotId)
             .sort((x, y) => String(x.date).localeCompare(String(y.date)) || x.id - y.id);
         if (!todo.length) return alert('Every raw purchase already has a lot.');
         if (!(await confirmAsync(`${todo.length} raw purchase${todo.length === 1 ? ' has' : 's have'} no lot. Assign them to lots automatically, oldest first?`, { okText: 'Assign lots' }))) return;
-        let done = 0, skipped = [];
+        let done = 0, noQty = [], skipped = [];
         todo.forEach(t => {
             const name = (t.items && t.items[0] && t.items[0].name) || '';
-            const qtl = Number(t.rawQtl) || 0;
-            const plan = (name && qtl > 0) ? planLot(name, qtl, t.date) : null;
+            const qtl = oldPurchaseQtl(t);
+            const plan = name ? planLot(name, qtl, t.date, t.partyId) : null;
             if (!plan || plan.error) { skipped.push(t.invNo); return; }
             const id = applyRpLotPlan(plan);
+            t.rawPurchase = true;
+            if (qtl > 0) t.rawQtl = qtl; else noQty.push(t.invNo);
             t.lotId = id; t.lotNo = lotById(id).lotNo; done++;
         });
         localStorage.setItem('tally_mob_db', JSON.stringify(transactions));
         syncCloud(); render(); renderSeedLots();
         alert(`${done} purchase${done === 1 ? '' : 's'} assigned to lots.` +
-            (skipped.length ? `\n\nSkipped (quantity in quintals missing, or larger than one lot): ${skipped.join(', ')}. Open each one and set its lot by hand.` : ''));
+            (noQty.length ? `\n\nWeight in quintals could not be worked out for: ${noQty.join(', ')} (bag weight unknown). They have a lot number but count 0 quintals.` : '') +
+            (skipped.length ? `\n\nSkipped (larger than one lot): ${skipped.join(', ')}.` : ''));
     }
 
     // Carries out planRpLot(): creates the lot if needed and returns its id.
@@ -1356,7 +1384,8 @@
         const lot = {
             id: newId(seedLots), lotNo: plan.newLotNo, variety: plan.variety,
             cropCat: 'LARGE', customMaxKg: null, seedClass: 'Truthfully Labelled',
-            date: plan.date, producer: ''
+            date: plan.date, farmerId: plan.farmerId || '',
+            producer: ((parties.find(p => p.id == plan.farmerId) || {}).name) || ''
         };
         seedLots.push(lot);
         localStorage.setItem('tally_mob_seedlots', JSON.stringify(seedLots));
@@ -1373,8 +1402,8 @@
             const plan = planRpLot();
             if (!plan) { el.innerText = ''; return; }
             el.innerHTML = plan.error ? `<span style="color:var(--danger); font-weight:600;">${escapeHtml(plan.error)}</span>`
-                : plan.lot ? `<span style="color:var(--text-muted);">Will go into lot <b>${escapeHtml(plan.lot.lotNo)}</b>.</span>`
-                : `<span style="color:var(--text-muted);">A new lot <b>${escapeHtml(plan.newLotNo)}</b> will be opened.</span>`;
+                : plan.lot ? `<span style="color:var(--text-muted);">Will go into this farmer's lot <b>${escapeHtml(plan.lot.lotNo)}</b>.</span>`
+                : `<span style="color:var(--text-muted);">A new lot <b>${escapeHtml(plan.newLotNo)}</b> will be opened for this farmer.</span>`;
             return;
         }
         if (!sel || !sel.value) { el.innerText = ''; return; }
@@ -1423,7 +1452,7 @@
     function populateLotDropdowns() {
         const opts = [...seedLots]
             .sort((a, b) => String(b.lotNo).localeCompare(String(a.lotNo)))
-            .map(l => `<option value="${l.id}">${escapeHtml(l.lotNo)} \u2014 ${escapeHtml(l.variety)}</option>`)
+            .map(l => `<option value="${l.id}">${escapeHtml(l.lotNo)} \u2014 ${escapeHtml(l.variety)}${l.producer ? ' \u2014 ' + escapeHtml(l.producer) : ''}</option>`)
             .join('');
         const rp = document.getElementById('rpLot');
         if (rp) {
@@ -1559,7 +1588,7 @@
                 const st = lotStatus(l.id);
                 return `<tr>
                     <td><strong>${escapeHtml(l.lotNo)}</strong></td>
-                    <td>${escapeHtml(l.variety)}</td>
+                    <td>${escapeHtml(l.variety)}${l.producer ? `<div style="font-size:0.7rem; color:var(--text-muted);">${escapeHtml(l.producer)}</div>` : ''}</td>
                     <td>${escapeHtml(l.seedClass || '')}</td>
                     <td><span class="ledger-type-badge">${st}</span></td>
                     <td style="font-family:'JetBrains Mono',monospace;">${lotRawQty(l.id).toFixed(2)} Qtl</td>
@@ -1881,7 +1910,7 @@
                 <td>${escapeHtml(t.date)}</td>
                 <td><strong>${escapeHtml(t.partyName || '')}</strong>${addr ? `<div style="font-size:0.68rem; color:var(--text-muted);">${escapeHtml(addr)}</div>` : ''}</td>
                 <td>${escapeHtml(lot ? lot.variety : ((t.items && t.items[0]) ? t.items[0].name : ''))}</td>
-                <td><strong>${escapeHtml(lot ? lot.lotNo : '\u2014')}</strong></td>
+                <td><strong>${escapeHtml(lot ? lot.lotNo : '\u2014')}</strong>${lot ? transactions.filter(x => x.conversion && x.lotId == lot.id && x.processedLotNo).map(x => `<div style="font-size:0.68rem; color:var(--text-muted);">${escapeHtml(x.processedLotNo)}</div>`).join('') : ''}</td>
                 <td>${escapeHtml(lot ? (lot.seedClass || '') : '')}</td>
                 <td style="font-family:'JetBrains Mono',monospace;">${f(raw)}</td>
                 <td style="font-family:'JetBrains Mono',monospace;">${t.moisturePct != null ? t.moisturePct + '%' : '\u2014'}</td>
@@ -7517,6 +7546,26 @@
     // Processing lot: the oldest lot of the same variety that has raw seed in
     // and is not processed yet (first in, first processed). Only fills an
     // empty box unless force is set, so a lot chosen by hand is never overwritten.
+    // Processed (bag) lot number = raw lot number + -P<run>, so the bags can
+    // be traced to the raw lot. Run counts the processing entries already
+    // made for that lot (stored on each entry so deleting one never renames
+    // bags already labelled).
+    function nextProcessedLotNo(lotId) {
+        const lot = lotById(lotId);
+        if (!lot) return '';
+        const runs = transactions.filter(x => x.conversion && x.lotId == lotId);
+        let n = runs.length + 1;
+        const used = new Set(runs.map(x => x.processedLotNo));
+        while (used.has(`${lot.lotNo}-P${n}`)) n++;
+        return `${lot.lotNo}-P${n}`;
+    }
+
+    function updateCvProcessedLot() {
+        const el = document.getElementById('cvProcLot');
+        const sel = document.getElementById('cvLot');
+        if (el) el.innerHTML = (sel && sel.value) ? `Processed lot no. for these bags: <b>${escapeHtml(nextProcessedLotNo(sel.value))}</b>` : '';
+    }
+
     function autoPickCvLot(force) {
         const sel = document.getElementById('cvLot');
         const item = stockItems.find(s => s.id == document.getElementById('cvRawItem').value);
@@ -7526,6 +7575,7 @@
             .filter(l => varietyCode(l.variety) === code && ['Raw In', 'Dried'].includes(lotStatus(l.id)))
             .sort((x, y) => String(x.lotNo).localeCompare(String(y.lotNo)))[0];
         sel.value = lot ? String(lot.id) : '';
+        updateCvProcessedLot();
     }
 
     function onConversionRawChange() {
@@ -7611,6 +7661,10 @@
             lotId: (() => {
                 const s = document.getElementById('cvLot');
                 return (s && s.value) ? Number(s.value) : null;
+            })(),
+            processedLotNo: (() => {
+                const s = document.getElementById('cvLot');
+                return (s && s.value) ? nextProcessedLotNo(s.value) : '';
             })(),
             lotNo: (() => {
                 const s = document.getElementById('cvLot');
@@ -7717,7 +7771,7 @@
                         <td>${t.date}</td>
                         <td>${escapeHtml(t.rawItemName)}</td>
                         <td style="color:var(--pink); font-weight:bold;">-${t.rawQty} ${escapeHtml(t.rawUom)}</td>
-                        <td>${escapeHtml(t.processedItemName)}</td>
+                        <td>${escapeHtml(t.processedItemName)}${t.processedLotNo ? `<div style="font-size:0.7rem; color:var(--text-muted);">Lot ${escapeHtml(t.processedLotNo)}</div>` : ''}</td>
                         <td style="color:var(--success); font-weight:bold;">+${t.outQty} ${escapeHtml(t.processedUom)}</td>
                         <td style="color:var(--text-muted);">${escapeHtml(t.notes || '-')}</td>
                         <td><button onclick="deleteConversion(${t.id})" class="btn-danger" style="padding:4px 10px; font-size:0.72rem;">Delete</button></td>

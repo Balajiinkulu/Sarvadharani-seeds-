@@ -2079,7 +2079,7 @@ if (localStorage.getItem('sds_theme') === 'dark') {
             </div>
             <div>
                 <label>Farmer / Vendor</label>
-                <select id="rpParty" required>
+                <select id="rpParty" required onchange="updateRpLotCapacity()">
                     <option value="">-- Choose Farmer / Vendor --</option>
                 </select>
             </div>
@@ -2206,9 +2206,10 @@ if (localStorage.getItem('sds_theme') === 'dark') {
             </div>
             <div>
                 <label>Lot <span style="font-weight:400; color:var(--text-muted); font-size:0.75rem;">(for the processing register)</span></label>
-                <select id="cvLot">
+                <select id="cvLot" onchange="updateCvProcessedLot()">
                     <option value="">-- No lot --</option>
                 </select>
+                <div id="cvProcLot" style="font-size:0.78rem; color:var(--text-muted); margin-top:4px;"></div>
             </div>
             <div>
                 <label>Cleaned Seed Realised (Qtl)</label>
@@ -3542,6 +3543,6 @@ if (localStorage.getItem('sds_theme') === 'dark') {
 
 <script src="pdf-engine.js?v=1"></script>
 <script src="pdf-reports.js?v=8"></script>
-<script src="app.js?v=132"></script>
+<script src="app.js?v=134"></script>
 </body>
 </html>
