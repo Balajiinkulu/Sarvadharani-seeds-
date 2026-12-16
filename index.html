@@ -2074,7 +2074,7 @@ if (localStorage.getItem('sds_theme') === 'dark') {
         <form id="rawPurchaseForm" class="form-grid">
             <div>
                 <label>Date</label>
-                <input type="date" id="rpDate" required>
+                <input type="date" id="rpDate" onchange="updateRpLotCapacity()" required>
             </div>
             <div>
                 <label>Farmer / Vendor</label>
@@ -2085,7 +2085,7 @@ if (localStorage.getItem('sds_theme') === 'dark') {
             <div class="col-2">
                 <label>Raw Seed Item</label>
                 <div class="group-field">
-                    <select id="rpItem" onchange="autoFillRawItem()" required>
+                    <select id="rpItem" onchange="autoFillRawItem(); updateRpLotCapacity()" required>
                         <option value="">-- Select Raw Item --</option>
                     </select>
                     <button type="button" class="btn-inline" onclick="toggleQuickAdd('rpItemQuickAdd')">+ New</button>
@@ -2151,6 +2151,7 @@ if (localStorage.getItem('sds_theme') === 'dark') {
                 <label>Lot No. <span style="font-weight:400; color:var(--text-muted); font-size:0.75rem;">(groups growers by variety)</span></label>
                 <div style="display:flex; gap:6px;">
                     <select id="rpLot" style="flex:1;" onchange="updateRpLotCapacity()">
+                        <option value="AUTO">Automatic (recommended)</option>
                         <option value="">-- No lot --</option>
                     </select>
                     <button type="button" class="btn-inline" style="width:auto; padding:8px 12px; font-size:0.78rem;" onclick="openNewLotPrompt()">+ New</button>
@@ -3540,6 +3541,6 @@ if (localStorage.getItem('sds_theme') === 'dark') {
 
 <script src="pdf-engine.js?v=1"></script>
 <script src="pdf-reports.js?v=8"></script>
-<script src="app.js?v=130"></script>
+<script src="app.js?v=131"></script>
 </body>
 </html>

@@ -1300,10 +1300,58 @@
 
     // Shown live under the lot picker on Raw Purchase, so the person sees
     // the lot filling up while entering rather than after saving.
+    // Lot automation for a raw purchase. The purchase joins the newest lot of
+    // the same variety that is still collecting raw seed (not yet dried or
+    // processed) and has room under its size cap; if there is none, a new lot
+    // is opened with the next number. Returns what WOULD happen, so the form
+    // can preview it, and the post handler can then do it.
+    function planRpLot() {
+        const item = stockItems.find(s => s.id == document.getElementById('rpItem').value);
+        const qtl = rpQuintals();
+        if (!item) return null;
+        const date = document.getElementById('rpDate').value;
+        const code = varietyCode(item.name);
+        const open = seedLots
+            .filter(l => varietyCode(l.variety) === code && ['Open', 'Raw In'].includes(lotStatus(l.id)))
+            .sort((x, y) => String(y.lotNo).localeCompare(String(x.lotNo)));
+        const room = open.find(l => {
+            const c = lotCapacity(l.id);
+            return c.maxQtl == null || c.used + qtl <= c.maxQtl + 0.0001;
+        });
+        if (room) return { lot: room };
+        // shortcut: new lots start as Large/Medium (20,000 kg); change the crop category in Seed Lots for small-seeded crops.
+        const maxQtl = LOT_MAX_KG.LARGE / 100;
+        if (qtl > maxQtl) return { error: `This purchase (${qtl} qtl) is more than the maximum lot size of ${maxQtl} qtl. Enter it as two or more purchases so each fits in a lot.` };
+        return { newLotNo: nextLotNumberFor(item.name, date), variety: item.name, date };
+    }
+
+    // Carries out planRpLot(): creates the lot if needed and returns its id.
+    function applyRpLotPlan(plan) {
+        if (plan.lot) return plan.lot.id;
+        const lot = {
+            id: newId(seedLots), lotNo: plan.newLotNo, variety: plan.variety,
+            cropCat: 'LARGE', customMaxKg: null, seedClass: 'Truthfully Labelled',
+            date: plan.date, producer: ''
+        };
+        seedLots.push(lot);
+        localStorage.setItem('tally_mob_seedlots', JSON.stringify(seedLots));
+        syncCloud();
+        populateLotDropdowns();
+        return lot.id;
+    }
+
     function updateRpLotCapacity() {
         const el = document.getElementById('rpLotCapacity');
         if (!el) return;
         const sel = document.getElementById('rpLot');
+        if (sel && sel.value === 'AUTO') {
+            const plan = planRpLot();
+            if (!plan) { el.innerText = ''; return; }
+            el.innerHTML = plan.error ? `<span style="color:var(--danger); font-weight:600;">${escapeHtml(plan.error)}</span>`
+                : plan.lot ? `<span style="color:var(--text-muted);">Will go into lot <b>${escapeHtml(plan.lot.lotNo)}</b>.</span>`
+                : `<span style="color:var(--text-muted);">A new lot <b>${escapeHtml(plan.newLotNo)}</b> will be opened.</span>`;
+            return;
+        }
         if (!sel || !sel.value) { el.innerText = ''; return; }
         const cap = lotCapacity(sel.value);
         if (cap.maxQtl == null) { el.innerText = ''; return; }
@@ -1355,8 +1403,8 @@
         const rp = document.getElementById('rpLot');
         if (rp) {
             const keep = rp.value;
-            rp.innerHTML = '<option value="">-- No lot --</option>' + opts;
-            if (keep) rp.value = keep;
+            rp.innerHTML = '<option value="AUTO">Automatic (recommended)</option><option value="">-- No lot --</option>' + opts;
+            rp.value = keep || 'AUTO';
         }
         const dry = document.getElementById('dryLot');
         if (dry) {
@@ -7301,7 +7349,17 @@
         const qty = parseFloat(document.getElementById('rpQty').value);
         const rate = parseFloat(document.getElementById('rpRate').value);
         const rpLotSel = document.getElementById('rpLot');
-        const chosenLotId = rpLotSel ? rpLotSel.value : '';
+        let chosenLotId = rpLotSel ? rpLotSel.value : '';
+        let autoPlan = null;
+        if (chosenLotId === 'AUTO') {
+            if (document.getElementById('rpUnit').value === 'Bags' && rpQuintals() <= 0) {
+                return alert("Enter the weight per bag \u2014 it's needed to convert this purchase to quintals for the lot and the processing register.");
+            }
+            autoPlan = planRpLot();
+            if (!autoPlan) return alert("Please select the raw item being purchased.");
+            if (autoPlan.error) return alert(autoPlan.error);
+            chosenLotId = autoPlan.lot ? String(autoPlan.lot.id) : '';   // a brand-new lot can't be over its cap
+        }
         // A lot total in quintals can't be built from bags without knowing
         // what a bag weighs — better to stop than record a zero that would
         // quietly corrupt the lot and the register.
@@ -7352,6 +7410,7 @@
         localStorage.setItem('tally_mob_stock', JSON.stringify(stockItems));
         syncCloud();
 
+        if (autoPlan) chosenLotId = String(applyRpLotPlan(autoPlan));
         const txn = {
             id: newId(transactions),
             invNo: nextVoucherNo('RawPurchase', 'RPUR', null, document.getElementById('rpDate').value),
@@ -7361,12 +7420,9 @@
             // Seed Processing Register fields. rawQtl normalises the entered
             // quantity to QUINTALS regardless of the unit typed, so the lot
             // and register totals never mix Bags and Quintals silently.
-            lotId: document.getElementById('rpLot') && document.getElementById('rpLot').value
-                ? Number(document.getElementById('rpLot').value) : null,
+            lotId: chosenLotId ? Number(chosenLotId) : null,
             lotNo: (() => {
-                const sel = document.getElementById('rpLot');
-                if (!sel || !sel.value) return '';
-                const l = seedLots.find(x => x.id == sel.value);
+                const l = chosenLotId ? seedLots.find(x => x.id == chosenLotId) : null;
                 return l ? l.lotNo : '';
             })(),
             moisturePct: (() => {
@@ -7433,7 +7489,22 @@
         updateConversionAvailability();
     }
 
+    // Processing lot: the oldest lot of the same variety that has raw seed in
+    // and is not processed yet (first in, first processed). Only fills an
+    // empty box unless force is set, so a lot chosen by hand is never overwritten.
+    function autoPickCvLot(force) {
+        const sel = document.getElementById('cvLot');
+        const item = stockItems.find(s => s.id == document.getElementById('cvRawItem').value);
+        if (!sel || !item || (sel.value && !force)) return;
+        const code = varietyCode(item.name);
+        const lot = seedLots
+            .filter(l => varietyCode(l.variety) === code && ['Raw In', 'Dried'].includes(lotStatus(l.id)))
+            .sort((x, y) => String(x.lotNo).localeCompare(String(y.lotNo)))[0];
+        sel.value = lot ? String(lot.id) : '';
+    }
+
     function onConversionRawChange() {
+        autoPickCvLot(true);
         updateConversionAvailability();
     }
 
@@ -7503,6 +7574,7 @@
         localStorage.setItem('tally_mob_stock', JSON.stringify(stockItems));
         syncCloud();
 
+        autoPickCvLot(false);
         const conv = {
             id: newId(transactions),
             invNo: nextVoucherNo('Conversion', 'CONV', null, document.getElementById('cvDate').value),
