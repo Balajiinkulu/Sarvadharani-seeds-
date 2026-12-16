@@ -341,12 +341,22 @@
     /* ---- header grid: seller | invoice meta ---- */
     var hTop = y, midX = L + W * 0.56;
     var sy = hTop + 13;
+    if (inv.isPurchase) {
+      // Purchase: the party is the supplier and goes in the top-left box;
+      // the company is the buyer (lower box).
+      doc.text(L + 4, hTop + 9, 'Supplier (Bill from)', { size: 7, gray: 0.35 });
+      sy = boxText(L, hTop + 22, midX - L, inv.partyName || '', { size: 10.5, bold: true, lh: 12 });
+      if (inv.partyAddress) sy = boxText(L, sy, midX - L, inv.partyAddress, { size: 8 });
+      if (inv.partyGstin) sy = boxText(L, sy, midX - L, 'GSTIN/UIN: ' + inv.partyGstin, { size: 8, bold: true });
+      sy = boxText(L, sy, midX - L, 'State Name : Odisha, Code : 21', { size: 8 });
+    } else {
     sy = boxText(L, sy, midX - L, inv.sellerName || 'Sarvadharani Seeds', { size: 10.5, bold: true, lh: 12 });
     if (inv.sellerAddress) sy = boxText(L, sy, midX - L, inv.sellerAddress, { size: 8 });
     if (inv.sellerTin) sy = boxText(L, sy, midX - L, 'TIN No ' + inv.sellerTin, { size: 8 });
     if (inv.sellerGstin) sy = boxText(L, sy, midX - L, 'GSTIN/UIN: ' + inv.sellerGstin, { size: 8, bold: true });
     sy = boxText(L, sy, midX - L, 'State Name : Odisha, Code : 21', { size: 8 });
     if (inv.sellerPhone) sy = boxText(L, sy, midX - L, 'Contact : ' + inv.sellerPhone, { size: 8 });
+    }
 
     // Right side: four stacked meta cells, two per row.
     var metaRowH = 26, qX = midX + (R - midX) / 2;
@@ -378,9 +388,11 @@
     var bTop = y;
     var byy = bTop + 12;
     doc.text(L + 4, byy, 'Buyer (Bill to)', { size: 7, gray: 0.35 }); byy += 11;
-    byy = boxText(L, byy, midX - L, inv.partyName || 'Retail Sale', { size: 10, bold: true, lh: 11.5 });
-    if (inv.partyAddress) byy = boxText(L, byy, midX - L, inv.partyAddress, { size: 8 });
-    if (inv.partyGstin) byy = boxText(L, byy, midX - L, 'GSTIN/UIN : ' + inv.partyGstin, { size: 8 });
+    byy = boxText(L, byy, midX - L, inv.isPurchase ? (inv.sellerName || 'Sarvadharani Seeds') : (inv.partyName || 'Retail Sale'), { size: 10, bold: true, lh: 11.5 });
+    var bAddr = inv.isPurchase ? inv.sellerAddress : inv.partyAddress;
+    var bGst = inv.isPurchase ? inv.sellerGstin : inv.partyGstin;
+    if (bAddr) byy = boxText(L, byy, midX - L, bAddr, { size: 8 });
+    if (bGst) byy = boxText(L, byy, midX - L, 'GSTIN/UIN : ' + bGst, { size: 8 });
     byy = boxText(L, byy, midX - L, 'State Name : Odisha, Code : 21', { size: 8 });
     byy = boxText(L, byy, midX - L, 'Place of Supply : ' + (inv.placeOfSupply || 'Odisha'), { size: 8 });
     doc.text(midX + 4, bTop + 12, 'Terms of Delivery', { size: 7, gray: 0.35 });
@@ -472,12 +484,12 @@
         doc.line(colP[8].x, y, colP[8].x, y + pH, 0.6);
         doc.line(paySplit, y + pH / 2, R, y + pH / 2, 0.6);
 
-        doc.text(colP[8].x - 8, y + 12, 'Amount Received', { size: 8.5, align: 'right' });
+        doc.text(colP[8].x - 8, y + 12, inv.isPurchase ? 'Amount Paid' : 'Amount Received', { size: 8.5, align: 'right' });
         doc.text(R - 4, y + 12, money(inv.payment.received), { size: 8.5, align: 'right' });
 
         // The balance is what the customer looks for, so it's the heaviest
         // thing in the block.
-        doc.text(colP[8].x - 8, y + 26, 'Balance Due', { size: 9.5, bold: true, align: 'right' });
+        doc.text(colP[8].x - 8, y + 26, inv.isPurchase ? 'Balance Payable' : 'Balance Due', { size: inv.isPurchase ? 8.5 : 9.5, bold: true, align: 'right' });
         doc.text(R - 4, y + 26, 'Rs. ' + money(inv.payment.due),
                  { size: 9.5, bold: true, align: 'right' });
 
@@ -571,7 +583,7 @@
     var sTop = y, sH = 52;
     doc.rect(L, sTop, W, sH, null, 0.6);
     doc.line(dMid, sTop, dMid, sTop + sH, 0.6);
-    doc.text(L + 4, sTop + 12, "Customer's Seal and Signature", { size: 7.5 });
+    doc.text(L + 4, sTop + 12, inv.isPurchase ? "Supplier's Signature" : "Customer's Seal and Signature", { size: 7.5 });
     doc.text(R - 4, sTop + 12, 'for ' + (inv.sellerName || 'Sarvadharani Seeds'),
       { size: 8, bold: true, align: 'right' });
     doc.text(R - 4, sTop + sH - 8, 'Authorised Signatory', { size: 7.5, align: 'right' });

@@ -10221,6 +10221,7 @@
 
         const isDN = !!txn.deliveryNote;
         const isSale = (txn.type === 'Sales');
+        const isPurchase = (txn.type === 'Purchase' || txn.type === 'RawPurchase');
 
         // Payments and Receipts have no line items, so they get their own
         // voucher layout rather than an empty goods-invoice grid.
@@ -10380,10 +10381,11 @@
         const bytes = SarvaDocs.buildInvoicePDF({
             // A voucher made from a custom voucher type prints under that type's
             // own name (e.g. SALES ORDER) rather than TAX INVOICE.
+            isPurchase: isPurchase,
             docTitle: isDN ? 'DELIVERY NOTE'
                 : txn.customVoucherTypeId
                     ? customVoucherTitle(txn)
-                    : 'TAX INVOICE',
+                    : isPurchase ? 'PURCHASE INVOICE' : 'TAX INVOICE',
             numberLabel: isDN ? 'Challan No.' : 'Invoice No.',
             // Fixed defaults for the header boxes; Delivery Note is left blank.
             payTerms: isDN ? '' : 'Cash / Bank',
