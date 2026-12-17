@@ -1578,7 +1578,7 @@ if (localStorage.getItem('sds_theme') === 'dark') {
             A lot groups raw seed of one variety bought from several growers. Drying and processing happen per lot.
         </div>
         <button type="button" class="btn-inline" onclick="assignLotsToOldPurchases()" style="width:auto; padding:8px 12px; font-size:0.8rem; margin-bottom:10px;">Assign lots to earlier raw purchases</button>
-        <form id="seedLotForm" onsubmit="return saveSeedLot(event)">
+        <form id="seedLotForm" onsubmit="return saveSeedLot(event)" style="grid-template-columns:1fr;">
             <div class="form-grid">
                 <div class="col-2">
                     <label>Lot No.</label>
@@ -1647,7 +1647,7 @@ if (localStorage.getItem('sds_theme') === 'dark') {
         <div style="font-size:0.8rem; color:var(--text-muted); margin-bottom:14px;">
             Records moisture loss for a whole lot. A lot can be dried in more than one batch &mdash; add an entry for each.
         </div>
-        <form id="dryingForm" onsubmit="return saveDrying(event)">
+        <form id="dryingForm" onsubmit="return saveDrying(event)" style="grid-template-columns:1fr;">
             <div class="form-grid">
                 <div class="col-2">
                     <label>Lot</label>
@@ -3543,6 +3543,6 @@ if (localStorage.getItem('sds_theme') === 'dark') {
 
 <script src="pdf-engine.js?v=1"></script>
 <script src="pdf-reports.js?v=8"></script>
-<script src="app.js?v=134"></script>
+<script src="app.js?v=137"></script>
 </body>
 </html>

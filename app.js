@@ -1194,7 +1194,14 @@
     // ends up printed on the finished seed bag, so "DHARANI-RAW" would be
     // wrong there — the bag holds cleaned seed, not raw. Stripped
     // automatically, and the code stays editable for anything unusual.
-    const LOT_CODE_STRIP = /\b(RAW|UNPROCESSED|UNCLEANED|PADDY|SEED|SEEDS)\b/g;
+    const LOT_CODE_STRIP = /\b(RAW|UNPROCESSED|UNCLEANED|PADDY|SEED|SEEDS|\d+(?:\.\d+)?\s*KGS?)\b/g;
+
+    // Running number at the end of a lot number (…/12-2026/002 -> 2). Sorting
+    // by the whole string would put 01-2027 before 12-2026.
+    function lotSeq(l) {
+        const m = String(l.lotNo || '').match(/\/(\d+)\s*$/);
+        return m ? parseInt(m[1], 10) : 0;
+    }
 
     function varietyCode(variety) {
         let s = String(variety || '')
@@ -1274,6 +1281,7 @@
     // Splitting a full lot: carries over variety, crop category and class,
     // and pre-fills the next number in that variety's sequence, so only the
     // purchase has to be re-pointed at the new lot.
+    let splitFarmerId = '';
     function splitLot(fromLotId) {
         const src = lotById(fromLotId);
         if (!src) return;
@@ -1285,6 +1293,7 @@
         document.getElementById('slCustomMax').value = src.customMaxKg || '';
         document.getElementById('slClass').value = src.seedClass || 'Truthfully Labelled';
         document.getElementById('slProducer').value = src.producer || '';
+        splitFarmerId = lotFarmerId(src);
         onSlCropCatChange();
         document.getElementById('slDate').value = todayKey();
         autoFillLotNo();
@@ -1326,7 +1335,7 @@
         const code = varietyCode(item.name);
         const open = seedLots
             .filter(l => varietyCode(l.variety) === code && String(farmerId || '') === lotFarmerId(l) && ['Open', 'Raw In'].includes(lotStatus(l.id)))
-            .sort((x, y) => String(y.lotNo).localeCompare(String(x.lotNo)));
+            .sort((x, y) => lotSeq(y) - lotSeq(x));
         const room = open.find(l => {
             const c = lotCapacity(l.id);
             return c.maxQtl == null || c.used + qtl <= c.maxQtl + 0.0001;
@@ -1505,10 +1514,25 @@
             date: document.getElementById('slDate').value,
             producer: document.getElementById('slProducer').value.trim()
         };
+        // Growers typed by name are matched to a party so the lot is tied to that farmer.
+        const pm = payload.producer && parties.find(p => String(p.name).trim().toLowerCase() === payload.producer.toLowerCase());
         if (editingSeedLotId) {
-            Object.assign(lotById(editingSeedLotId), payload);
+            const lot = lotById(editingSeedLotId);
+            const oldNo = lot.lotNo;
+            Object.assign(lot, payload);
+            if (pm) lot.farmerId = String(pm.id);
+            // Purchases, drying and processing entries keep a copy of the lot
+            // number, so a renamed lot must be renamed there too.
+            if (oldNo !== lot.lotNo) {
+                transactions.forEach(t => {
+                    if (t.lotId != lot.id) return;
+                    t.lotNo = lot.lotNo;
+                    if (t.processedLotNo && t.processedLotNo.startsWith(oldNo + '-P')) t.processedLotNo = lot.lotNo + t.processedLotNo.slice(oldNo.length);
+                });
+                localStorage.setItem('tally_mob_db', JSON.stringify(transactions));
+            }
         } else {
-            seedLots.push(Object.assign({ id: newId(seedLots) }, payload));
+            seedLots.push(Object.assign({ id: newId(seedLots) }, payload, pm ? { farmerId: String(pm.id) } : (splitFarmerId ? { farmerId: splitFarmerId } : {})));
         }
         localStorage.setItem('tally_mob_seedlots', JSON.stringify(seedLots));
         syncCloud();
@@ -1537,6 +1561,7 @@
 
     function cancelSeedLotEdit() {
         editingSeedLotId = null;
+        splitFarmerId = '';
         slLotNoManual = false;
         document.getElementById('seedLotForm').reset();
         document.getElementById('slDate').value = todayKey();
@@ -3240,8 +3265,11 @@
         localStorage.setItem('tally_mob_stock', JSON.stringify(stockItems));
         syncCloud();  
         cancelItemEdit();
-        render();  
-    });  
+        render();
+        if (/^(bag|pkt|pcs|box)$/i.test(data.uom) && !itemPackKg(data)) {
+            alert(`"${data.name}" has no pack weight. Enter the weight per ${data.uom.toLowerCase()} (e.g. 20 kg) in Pack weight, or put it in the name like "20 kg", so quintal conversion works.`);
+        }
+    });
 
     function editItem(itemId) {
         const item = stockItems.find(s => s.id == itemId);
@@ -6262,6 +6290,12 @@
             syncCloud();
         }
 
+        // A raw purchase keeps its quintals (rawQtl) for the lot; follow the edited quantity.
+        if (txn.rawPurchase && Number(txn.rawQtl) > 0) {
+            const oldQty = (txn.items || []).reduce((a, l) => a + (Number(l.qty) || 0), 0);
+            const newQty = newItemsArr.reduce((a, l) => a + (Number(l.qty) || 0), 0);
+            if (oldQty > 0 && newQty > 0) txn.rawQtl = Math.round(txn.rawQtl * newQty / oldQty * 1000) / 1000;
+        }
         txn.items = newItemsArr;
         txn.date = newDate;
         txn.partyId = newParty.id;
@@ -7573,7 +7607,7 @@
         const code = varietyCode(item.name);
         const lot = seedLots
             .filter(l => varietyCode(l.variety) === code && ['Raw In', 'Dried'].includes(lotStatus(l.id)))
-            .sort((x, y) => String(x.lotNo).localeCompare(String(y.lotNo)))[0];
+            .sort((x, y) => lotSeq(x) - lotSeq(y))[0];
         sel.value = lot ? String(lot.id) : '';
         updateCvProcessedLot();
     }
@@ -7642,6 +7676,13 @@
         if (!rawItem || !procItem) return alert("Selected item no longer exists.");
         if (rawItem.qty < rawQty) {
             return alert(`Not enough raw stock: only ${rawItem.qty} ${rawItem.uom} of ${rawItem.name} available.`);
+        }
+
+        // The processed lot number and the register need these two figures.
+        autoPickCvLot(false);
+        if (document.getElementById('cvLot').value) {
+            if (!(parseFloat(document.getElementById('cvCleanedQtl').value) > 0)) return alert("Enter the Cleaned Seed Realised (Qtl) \u2014 the processing register and lot need it.");
+            if (!(parseFloat(document.getElementById('cvPackSize').value) > 0)) return alert("Enter the pack size (kg) \u2014 the processing register and lot need it.");
         }
 
         rawItem.qty -= rawQty;
