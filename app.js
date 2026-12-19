@@ -1074,7 +1074,7 @@
             // Cancelled placeholders carry no value and nothing is owed on
             // them — listing them here would just add zero-value noise to a
             // screen that exists to show what still needs paying.
-            .filter(t => t.type === kind && !t.cancelled && inRange(t.date, range)
+            .filter(t => (t.type === kind || (kind === 'Purchase' && t.type === 'RawPurchase')) && !t.cancelled && inRange(t.date, range)
                          && (!categoryFilter || t.subLedger === categoryFilter))
             .map(t => {
                 const due = invoiceOutstanding(t);
@@ -1125,7 +1125,7 @@
                         <span class="amt">\u20B9${money(r.total)}</span>
                     </div>
                     <div class="r2">
-                        <span class="meta">${escapeHtml(t.invNo || '')} \u00b7 ${escapeHtml(t.date || '')}</span>
+                        <span class="meta">${escapeHtml(t.invNo || '')} \u00b7 ${escapeHtml(t.date || '')}${t.type === 'RawPurchase' ? ' \u00b7 Raw purchase' : ''}</span>
                         <span class="inv-badge ${badge}">${label}</span>
                     </div>
                     <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
