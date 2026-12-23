@@ -2159,6 +2159,13 @@ if (localStorage.getItem('sds_theme') === 'dark') {
                 </div>
                 <div id="rpLotCapacity" style="font-size:0.74rem; margin-top:5px;"></div>
             </div>
+            <div class="col-2">
+                <label>Transport paid by us (&#8377;) <span style="font-weight:400; color:var(--text-muted); font-size:0.75rem;">&mdash; booked as an expense, not on the bill</span></label>
+                <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                    <input type="number" id="rpTransportAmt" placeholder="0" min="0" step="any" style="flex:1; min-width:120px;">
+                    <select id="rpTransportAcc" style="flex:1; min-width:150px;"></select>
+                </div>
+            </div>
             <button type="submit" class="btn-success col-2">Post Raw Purchase</button>
         </form>
     </div>
@@ -2708,6 +2715,14 @@ if (localStorage.getItem('sds_theme') === 'dark') {
                     <select id="vSettleAccount" style="flex:1; min-width:150px; display:none;"></select>
                 </div>
                 <div id="vSettleHint" style="display:none; font-size:0.78rem; color:var(--text-muted); margin-top:6px;"></div>
+            </div>
+
+            <div class="col-2" id="vTransportWrap" style="display:none;">
+                <label>Transport paid by us (&#8377;) <span style="font-weight:400; color:var(--text-muted); font-size:0.75rem;">&mdash; booked as an expense, not on the bill</span></label>
+                <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                    <input type="number" id="vTransportAmt" placeholder="0" min="0" step="any" style="flex:1; min-width:120px;">
+                    <select id="vTransportAcc" style="flex:1; min-width:150px;"></select>
+                </div>
             </div>
 
             <div class="col-2" id="vNarrationWrap">
@@ -3543,6 +3558,6 @@ if (localStorage.getItem('sds_theme') === 'dark') {
 
 <script src="pdf-engine.js?v=1"></script>
 <script src="pdf-reports.js?v=8"></script>
-<script src="app.js?v=138"></script>
+<script src="app.js?v=140"></script>
 </body>
 </html>

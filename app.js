@@ -1132,6 +1132,7 @@
                         <div class="due">${dueLine}</div>
                         ${(kind === 'Sales' && t.partyId && r.due > 0.001) ? `<button type="button" class="btn-success" style="width:auto; min-height:0; height:auto; padding:3px 12px; font-size:0.6rem; font-weight:700; letter-spacing:0.03em; line-height:1.3; border-radius:20px;" onclick="event.stopPropagation(); sendSmsReminder(${t.partyId})" aria-label="Send SMS reminder" title="Send SMS reminder"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="display:block;"><path d="M21 15a2 2 0 0 1-2 2H8l-5 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></button>` : ''}
                     </div>
+                    ${(isPurchase && transportOf(t.id) > 0) ? `<div class="inv-narr">Transport paid by us \u20B9${money(transportOf(t.id))} (not in this bill)</div>` : ''}
                     ${t.narration ? `<div class="inv-narr">${escapeHtml(t.narration)}</div>` : ''}
                 </div>`;
         }).join('');
@@ -4365,6 +4366,78 @@
         document.getElementById('lblTotal').innerText = `\u20B9${totGrand.toLocaleString('en-IN', {minimumFractionDigits: 2})}`;
     }
 
+    // ---- Transport paid by us on a purchase ----
+    // Posted as its own expense voucher (cash/bank goes out). It is never added
+    // to the bill, the supplier's balance, GST, or the stock cost; the link
+    // (linkedPurchaseId) is only so the purchase can show what it cost to bring in.
+    function ensureTransportType() {
+        let vt = customVoucherTypes.find(v => v.autoTransport);
+        if (vt) {
+            // Posting needs these exact settings; put them back if someone edited the type.
+            if (vt.requiresParty !== 'no' || vt.stockEffect !== 'none' || vt.ledgerEffect !== 'none' || vt.usesCategory !== 'no') {
+                Object.assign(vt, { requiresParty: 'no', stockEffect: 'none', ledgerEffect: 'none', usesCategory: 'no', gst: 'no' });
+                localStorage.setItem('tally_mob_vouchertypes', JSON.stringify(customVoucherTypes));
+            }
+            return vt;
+        }
+        let id = 'CT_Transport_Expense';
+        while (customVoucherTypes.some(v => v.id === id)) id += '_2';
+        vt = { id, name: 'Transport Expense', stockEffect: 'none', gst: 'no', ledgerEffect: 'none',
+               requiresParty: 'no', usesCategory: 'no', prefix: 'TRN', inMainBooks: 'yes', autoTransport: true };
+        customVoucherTypes.push(vt);
+        localStorage.setItem('tally_mob_vouchertypes', JSON.stringify(customVoucherTypes));
+        if (typeof populateCustomVoucherTypeOptions === 'function') populateCustomVoucherTypeOptions();
+        return vt;
+    }
+
+    function transportOf(purchaseId) {
+        return transactions.filter(t => t.linkedPurchaseId == purchaseId)
+            .reduce((a, t) => a + (Number(t.grandTotal) || 0), 0);
+    }
+
+    function postTransportExpense(purchase, amount, accId) {
+        const vt = ensureTransportType();
+        const acc = accounts.find(a => a.id == accId);
+        const t = {
+            id: newId(transactions),
+            invNo: nextVoucherNo('custom_' + vt.id, vt.prefix, null, purchase.date),
+            date: purchase.date,
+            type: vt.id,
+            accountId: acc.id, accountName: acc.name,
+            refInvoiceId: null, refInvoiceNo: '',
+            narration: 'Transport for ' + purchase.invNo + (purchase.partyName ? ' (' + purchase.partyName + ')' : ''),
+            partyId: null, partyName: vt.name,
+            items: [], taxable: 0, totalTax: 0, grandTotal: amount,
+            customVoucherTypeId: vt.id, customVoucherTypeName: vt.name, inMainBooks: true, subLedger: '',
+            linkedPurchaseId: purchase.id, linkedPurchaseNo: purchase.invNo
+        };
+        transactions.push(t);
+        localStorage.setItem('tally_mob_db', JSON.stringify(transactions));
+        syncCloud();
+        logAudit('Created', t, 'Transport for ' + purchase.invNo);
+        return t;
+    }
+
+    function fillTransportAccounts(selId) {
+        const sel = document.getElementById(selId);
+        if (!sel) return;
+        const keep = sel.value;
+        const opts = accounts.filter(a => a.type === 'Cash' || a.type === 'Bank');
+        sel.innerHTML = opts.map(a => `<option value="${a.id}">${escapeHtml(a.name)}</option>`).join('');
+        if (keep && opts.some(a => a.id == keep)) sel.value = keep;
+        else { const p = opts.find(a => a.type === 'Cash'); if (p) sel.value = p.id; }
+    }
+
+    // Reads and checks a transport box before anything is posted. Returns
+    // {amt, acc} (amt 0 = none) or null after showing a message.
+    function readTransport(amtId, accId) {
+        const amt = Math.round((parseFloat(document.getElementById(amtId).value) || 0) * 100) / 100;
+        if (amt < 0) { alert('Transport amount cannot be negative.'); return null; }
+        const acc = document.getElementById(accId).value;
+        if (amt > 0 && !acc) { alert('Choose the Cash/Bank account the transport was paid from.'); return null; }
+        return { amt, acc };
+    }
+
     // Shows the settle-on-post block only where paying immediately makes
     // sense — a plain Sales or Purchase invoice. Payment/Receipt vouchers
     // ARE the payment, Journals move money between ledgers, and Delivery
@@ -4375,6 +4448,12 @@
         const type = document.getElementById('vType').value;
         const eligible = (type === 'Sales' || type === 'Purchase' || type === 'RawPurchase');
         wrap.style.display = eligible ? '' : 'none';
+        const trWrap = document.getElementById('vTransportWrap');
+        if (trWrap) {
+            const showTr = (type === 'Purchase' || type === 'RawPurchase');
+            trWrap.style.display = showTr ? '' : 'none';
+            if (showTr) fillTransportAccounts('vTransportAcc'); else document.getElementById('vTransportAmt').value = '';
+        }
         if (!eligible) {
             document.getElementById('vSettleMode').value = 'none';
             toggleSettleFields();
@@ -5174,6 +5253,9 @@
             }
         }
 
+        const transport = (type === 'Purchase' || isRawPurchase) ? readTransport('vTransportAmt', 'vTransportAcc') : { amt: 0 };
+        if (!transport) return;
+
         // Adjust Stock — Raw Purchase behaves exactly like a Purchase (stock
         // goes up), it just lands specifically on the raw seed item selected
         // and is tagged separately so it can be tracked on its own.
@@ -5231,6 +5313,8 @@
         transactions.push(txn);
         localStorage.setItem('tally_mob_db', JSON.stringify(transactions));
         syncCloud();
+        if (transport.amt > 0) postTransportExpense(txn, transport.amt, transport.acc);
+        document.getElementById('vTransportAmt').value = '';
 
         currentVoucherItems = [];
         renderTempItems();
@@ -6380,7 +6464,7 @@
             if (linked) return alert(`Cannot delete ${txn.invNo}: there are Payment/Receipt entries linked to it. Delete those first.`);
         }
 
-        if (!(await confirmAsync(`Are you sure you want to delete ${txn.invNo}? Stock will be updated accordingly.`))) return;
+        if (!(await confirmAsync(`Are you sure you want to delete ${txn.invNo}? Stock will be updated accordingly.` + (transportOf(txn.id) > 0 ? `\n\nIts transport expense of \u20B9${money(transportOf(txn.id))} will also be deleted.` : '')))) return;
         logAudit('Deleted', txn);
 
         (txn.items || []).forEach(line => {
@@ -6398,6 +6482,7 @@
         syncCloud();
 
         transactions.splice(txnIndex, 1);
+        transactions = transactions.filter(t => t.linkedPurchaseId != txn.id);   // its transport expense goes with it
         renumberSeriesAfterDelete(txn);
         localStorage.setItem('tally_mob_db', JSON.stringify(transactions));
         syncCloud();
@@ -6872,7 +6957,7 @@
                         <td onclick="printInvoice(${t.id})">${t.items ? t.items.length : 0}</td>
                         <td onclick="printInvoice(${t.id})">\u20B9${money(t.taxable)}</td>
                         <td onclick="printInvoice(${t.id})">\u20B9${money(t.totalTax)}</td>
-                        <td onclick="printInvoice(${t.id})" style="font-weight:bold;">\u20B9${money(t.grandTotal)}</td>
+                        <td onclick="printInvoice(${t.id})" style="font-weight:bold;">\u20B9${money(t.grandTotal)}${transportOf(t.id) > 0 ? `<div style="font-size:0.68rem; font-weight:400; color:var(--text-muted);">+ Transport \u20B9${money(transportOf(t.id))}</div>` : ''}</td>
                         <td class="no-print" style="display:flex; gap:6px;">
                             <button onclick="event.stopPropagation(); deleteVoucherSmart(${t.id})" class="btn-danger" style="padding:3px 9px; font-size:0.7rem;">Delete</button>
                         </td>
@@ -7336,6 +7421,7 @@
         pSel.innerHTML = rpHtml;
 
         const iSel = document.getElementById('rpItem');
+        fillTransportAccounts('rpTransportAcc');
         iSel.innerHTML = '<option value="">-- Select Raw Item --</option>';
         stockItems.filter(i => i.rawMaterial).forEach(i =>
             iSel.insertAdjacentHTML('beforeend', `<option value="${i.id}">${escapeHtml(i.name)} (Stock: ${i.qty} ${escapeHtml(i.uom)})</option>`
@@ -7478,6 +7564,8 @@
             }
         }
 
+        const transport = readTransport('rpTransportAmt', 'rpTransportAcc');
+        if (!transport) return;
         const purchaseUnit = document.getElementById('rpUnit').value; // 'Quintal' or 'Bags' — as entered this purchase, no conversion applied
         if (!partyId) return alert("Please choose a vendor.");
         if (!itemId) return alert("Please select the raw item being purchased.");
@@ -7538,6 +7626,7 @@
         transactions.push(txn);
         localStorage.setItem('tally_mob_db', JSON.stringify(transactions));
         syncCloud();
+        if (transport.amt > 0) postTransportExpense(txn, transport.amt, transport.acc);
 
         e.target.reset();
         document.getElementById('rpDate').valueAsDate = new Date();
@@ -7901,7 +7990,7 @@
                         <td onclick="printInvoice(${t.id})">${escapeHtml(line.name || '-')}</td>
                         <td onclick="printInvoice(${t.id})">${line.qty || 0} ${escapeHtml(line.uom || '')}</td>
                         <td onclick="printInvoice(${t.id})">\u20B9${(line.inclRate || 0).toLocaleString('en-IN', {minimumFractionDigits: 2})}</td>
-                        <td onclick="printInvoice(${t.id})" style="font-weight:bold;">\u20B9${money(t.grandTotal)}</td>
+                        <td onclick="printInvoice(${t.id})" style="font-weight:bold;">\u20B9${money(t.grandTotal)}${transportOf(t.id) > 0 ? `<div style="font-size:0.68rem; font-weight:400; color:var(--text-muted);">+ Transport \u20B9${money(transportOf(t.id))}</div>` : ''}</td>
                     </tr>
                 `);
             });
