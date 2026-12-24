@@ -5818,6 +5818,84 @@
         const id = document.getElementById('editAddItemSelect').value;
         const item = stockItems.find(s => s.id == id);
         document.getElementById('editAddItemRate').value = item ? item.rate : '';
+        updateEditQtlRow();
+    }
+
+    // Quintal alternate unit on the add-item row (bag items with a known weight).
+    function editAddItemPackKg() {
+        return itemPackKg(stockItems.find(s => s.id == document.getElementById('editAddItemSelect').value));
+    }
+    function updateEditQtlRow() {
+        const kg = editAddItemPackKg();
+        document.getElementById('editQtlRow').style.display = kg ? 'flex' : 'none';
+        document.getElementById('editAddItemQtl').value = '';
+        document.getElementById('editQtlHint').textContent = '';
+        if (kg) onEditQtyInput();
+    }
+    function onEditQtyInput() {
+        const kg = editAddItemPackKg(); if (!kg) return;
+        const q = parseFloat(document.getElementById('editAddItemQty').value) || 0;
+        document.getElementById('editAddItemQtl').value = q ? Math.round(q * kg) / 100 : '';
+        document.getElementById('editQtlHint').textContent = '';
+    }
+    function onEditQtlInput() {
+        const kg = editAddItemPackKg(); if (!kg) return;
+        const qtl = parseFloat(document.getElementById('editAddItemQtl').value) || 0;
+        const packs = qtl * 100 / kg;
+        const hint = document.getElementById('editQtlHint');
+        document.getElementById('editAddItemQty').value = qtl ? Math.round(packs * 1000) / 1000 : '';
+        hint.textContent = (qtl && Math.abs(packs - Math.round(packs)) > 0.001) ? 'Not a whole number of packs' : '';
+        hint.style.color = 'var(--danger)';
+    }
+
+    // Typing in the box above a dropdown narrows it to matching names (and
+    // selects the first match), like the type-to-search boxes on Post Voucher.
+    function attachSelectSearch(selId, beforeEl, afterPick) {
+        const sel = document.getElementById(selId);
+        let box = document.getElementById(selId + 'Search');
+        if (!box) {
+            box = document.createElement('input');
+            box.type = 'text'; box.id = selId + 'Search'; box.autocomplete = 'off';
+            box.placeholder = 'Type to search\u2026'; box.style.marginBottom = '6px';
+            beforeEl.parentNode.insertBefore(box, beforeEl);
+            box.addEventListener('input', () => {
+                const q = box.value.trim().toLowerCase();
+                const keep = sel.value;
+                const list = q ? sel._all.filter(o => !o.v || o.t.toLowerCase().includes(q)) : sel._all;
+                sel.innerHTML = list.map(o => `<option value="${escapeHtml(o.v)}">${escapeHtml(o.t)}</option>`).join('');
+                if (q && list.length > 1) sel.selectedIndex = 1;
+                else if (list.some(o => o.v == keep)) sel.value = keep;
+                if (afterPick) afterPick();
+            });
+        }
+        box.value = '';
+        sel._all = [...sel.options].map(o => ({ v: o.value, t: o.textContent }));
+    }
+
+    // Tax Type on the edit screen — same three choices as Post Voucher.
+    function editRateMode() {
+        const el = document.getElementById('editTaxTypeWrap');
+        if (el && el.style.display !== 'none') return document.getElementById('editTaxType').value === 'EXEMPT' ? 'EXEMPT' : 'INCL';
+        const txn = transactions.find(t => t.id == document.getElementById('editTxnId').value);
+        return (txn && txn.rateMode) || 'INCL';
+    }
+    function onEditTaxTypeChange() { recomputeEditTotal(); }
+
+    // Moves the Transport expense linked to this purchase to match the box.
+    function syncEditTransport(txn, tr) {
+        if (!tr) return;
+        const linked = transactions.filter(t => t.linkedPurchaseId == txn.id);
+        if (tr.amt <= 0) {
+            if (linked.length) transactions = transactions.filter(t => t.linkedPurchaseId != txn.id);
+            return;
+        }
+        if (!linked.length) { postTransportExpense(txn, tr.amt, tr.acc); return; }
+        const acc = accounts.find(a => a.id == tr.acc);
+        const first = linked[0];
+        first.grandTotal = tr.amt; first.accountId = acc.id; first.accountName = acc.name; first.date = txn.date;
+        first.narration = 'Transport for ' + txn.invNo + (txn.partyName ? ' (' + txn.partyName + ')' : '');
+        first.linkedPurchaseNo = txn.invNo;
+        transactions = transactions.filter(t => t.linkedPurchaseId != txn.id || t === first);
     }
 
     function addEditItemRow() {
@@ -5865,6 +5943,13 @@
         renderLinkedPayments(txn);
         document.getElementById('editTxnId').value = txn.id;
         document.getElementById('editTitle').innerText = `Edit ${txn.invNo}`;
+        {   // Coloured type banner + tint, same as Post Voucher
+            const modal = document.getElementById('editModal');
+            const known = Object.prototype.hasOwnProperty.call(VTYPE_BANNER, txn.type);
+            if (known) modal.setAttribute('data-vtype', txn.type); else modal.removeAttribute('data-vtype');
+            document.getElementById('editTypeBannerText').innerText = known ? VTYPE_BANNER[txn.type] : (txn.customVoucherTypeName || '');
+            document.getElementById('editTypeBanner').style.display = (known || txn.customVoucherTypeName) ? 'flex' : 'none';
+        }
         document.getElementById('editDate').value = txn.date;
 
         // Party dropdown — built as one string and written once. With
@@ -5878,6 +5963,7 @@
         parties.forEach(p => { pHtml += `<option value="${p.id}">${escapeHtml(p.name)} (${p.type})</option>`; });
         pSel.innerHTML = pHtml;
         pSel.value = txn.partyId || '';
+        attachSelectSearch('editParty', pSel, updateEditSchemeTick);
 
         const isCash = (txn.type === 'Payment' || txn.type === 'Receipt' || isCustomNoPartyType(txn.type));
         const isInv = isInventoryType(txn.type);
@@ -5896,6 +5982,12 @@
             document.getElementById('editDriverPhone').value = txn.driverPhone || '';
             document.getElementById('editVehicleNo').value = txn.vehicleNo || '';
             document.getElementById('editVehicleType').value = txn.vehicleType || '';
+        }
+
+        if (!isInv) {
+            document.getElementById('editTaxTypeWrap').style.display = 'none';
+            document.getElementById('editTransportPaidWrap').style.display = 'none';
+            document.getElementById('editTaxSummary').innerText = '';
         }
 
         if (isInv) {
@@ -5931,8 +6023,27 @@
             let addHtml = '<option value="">-- Select Item --</option>';
             stockItems.forEach(s => { addHtml += `<option value="${s.id}">${escapeHtml(s.name)} (${escapeHtml(s.uom)})</option>`; });
             addSel.innerHTML = addHtml;
+            attachSelectSearch('editAddItemSelect', document.querySelector('#editItemsWrap .ln-add'), onEditAddItemChange);
             document.getElementById('editAddItemQty').value = '1';
             document.getElementById('editAddItemRate').value = '';
+            updateEditQtlRow();
+
+            // Tax type (real Sales/Purchase/Raw Purchase invoices only)
+            const taxWrap = document.getElementById('editTaxTypeWrap');
+            const hasTax = (txn.type === 'Sales' || txn.type === 'Purchase' || txn.type === 'RawPurchase');
+            taxWrap.style.display = hasTax ? '' : 'none';
+            if (hasTax) document.getElementById('editTaxType').value = txn.taxType || (txn.rateMode === 'EXEMPT' ? 'EXEMPT' : 'INTRA');
+
+            // Transport paid by us (purchases)
+            const trWrap = document.getElementById('editTransportPaidWrap');
+            const isPur = (txn.type === 'Purchase' || txn.type === 'RawPurchase');
+            trWrap.style.display = isPur ? '' : 'none';
+            if (isPur) {
+                fillTransportAccounts('editTransportAcc');
+                const linked = transactions.find(t => t.linkedPurchaseId == txn.id);
+                document.getElementById('editTransportAmt').value = linked ? transportOf(txn.id) : '';
+                if (linked) document.getElementById('editTransportAcc').value = linked.accountId;
+            }
         }
 
         if (isCash) {
@@ -6223,6 +6334,16 @@
             total = Math.max(0, total - (editDiscountAmount || 0));
         }
         document.getElementById('editTotal').innerText = `\u20B9${total.toLocaleString('en-IN', {minimumFractionDigits: 2})}`;
+        const sum = document.getElementById('editTaxSummary');
+        if (sum) {
+            const isCashEdit = (txn.type === 'Payment' || txn.type === 'Receipt' || isCustomNoPartyType(txn.type));
+            if (isCashEdit || !editWorkingItems.length) sum.innerText = '';
+            else {
+                let tx = 0, tt = 0;
+                editWorkingItems.forEach(it => { const r = calculateLine(it.inclRate || 0, it.qty || 0, it.gstRate, editRateMode()); tx += r.taxable; tt += r.taxAmount; });
+                sum.innerText = `Taxable: \u20B9${money(tx)} | Total Tax: \u20B9${money(tt)}`;
+            }
+        }
     }
 
     async function saveEditedVoucher() {
@@ -6237,6 +6358,9 @@
         const newParty = parties.find(p => p.id == newPartyId);
 
         const isCash = (txn.type === 'Payment' || txn.type === 'Receipt' || noPartyType);
+        const isPurchaseEdit = (txn.type === 'Purchase' || txn.type === 'RawPurchase');
+        const editTr = isPurchaseEdit ? readTransport('editTransportAmt', 'editTransportAcc') : null;
+        if (isPurchaseEdit && !editTr) return;
 
         if (isCash) {
             const amount = parseFloat(document.getElementById('editAmount').value);
@@ -6315,9 +6439,11 @@
         // calculateLine already zeroes tax out for EXEMPT-mode vouchers
         // (optional/delivery-note/GST-exempt custom types), so every voucher
         // can go through the same taxable/tax/lineTotal computation here.
+        const taxTypeShown = document.getElementById('editTaxTypeWrap').style.display !== 'none';
+        const saveRateMode = taxTypeShown ? editRateMode() : (txn.rateMode || 'INCL');
         let totalTaxable = 0, totalTax = 0, grandTotal = 0;
         const newItemsArr = editWorkingItems.map(row => {
-            const tax = calculateLine(row.inclRate, row.qty, row.gstRate, txn.rateMode || 'INCL');
+            const tax = calculateLine(row.inclRate, row.qty, row.gstRate, saveRateMode);
             totalTaxable += tax.taxable;
             totalTax += tax.taxAmount;
             grandTotal += tax.lineTotal;
@@ -6380,6 +6506,7 @@
             const newQty = newItemsArr.reduce((a, l) => a + (Number(l.qty) || 0), 0);
             if (oldQty > 0 && newQty > 0) txn.rawQtl = Math.round(txn.rawQtl * newQty / oldQty * 1000) / 1000;
         }
+        if (taxTypeShown) { txn.taxType = document.getElementById('editTaxType').value; txn.rateMode = saveRateMode; }
         txn.items = newItemsArr;
         txn.date = newDate;
         txn.partyId = newParty.id;
@@ -6403,6 +6530,7 @@
             txn.vehicleType = document.getElementById('editVehicleType').value.trim();
         }
 
+        syncEditTransport(txn, editTr);
         localStorage.setItem('tally_mob_db', JSON.stringify(transactions));
         syncCloud();
         finishEdit(txn);

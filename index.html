@@ -14,7 +14,7 @@
     <link rel="apple-touch-icon" href="icon-512.png">
     <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
     <link rel="icon" type="image/png" sizes="512x512" href="icon-512.png">
-    <link rel="stylesheet" href="styles.css?v=74">
+    <link rel="stylesheet" href="styles.css?v=76">
 </head>
 <body>
 <script>
@@ -3376,6 +3376,7 @@ if (localStorage.getItem('sds_theme') === 'dark') {
 <div id="editModal">
     <div class="edit-box">
         <div class="panel-head"><h3 id="editTitle">Edit Voucher</h3><button class="back-btn" onclick="closeEditModal()">Close</button></div>
+        <div class="vtype-banner" id="editTypeBanner"><span id="editTypeBannerText"></span></div>
         <input type="hidden" id="editTxnId" value="">
         <div class="form-grid">
             <div>
@@ -3385,6 +3386,15 @@ if (localStorage.getItem('sds_theme') === 'dark') {
             <div id="editPartyWrap">
                 <label>Party</label>
                 <select id="editParty" onchange="updateEditSchemeTick()"><option value="">-- Choose Party --</option></select>
+            </div>
+
+            <div id="editTaxTypeWrap" style="display:none;">
+                <label>Tax Type</label>
+                <select id="editTaxType" onchange="onEditTaxTypeChange()">
+                    <option value="INTRA">Intra-state (CGST + SGST)</option>
+                    <option value="INTER">Inter-state (IGST)</option>
+                    <option value="EXEMPT">Nil GST (no tax charged)</option>
+                </select>
             </div>
 
             <!-- Sub-ledger (inventory vouchers only) -->
@@ -3404,9 +3414,14 @@ if (localStorage.getItem('sds_theme') === 'dark') {
                     <select id="editAddItemSelect" onchange="onEditAddItemChange()" aria-label="Add item">
                         <option value="">-- Select Item --</option>
                     </select>
-                    <input class="ln-num" type="number" id="editAddItemQty" min="0" step="any" value="1" aria-label="Quantity">
+                    <input class="ln-num" type="number" id="editAddItemQty" min="0" step="any" value="1" aria-label="Quantity" oninput="onEditQtyInput()">
                     <input class="ln-num" type="number" id="editAddItemRate" min="0" step="any" placeholder="Rate" aria-label="Rate including GST">
                     <button type="button" onclick="addEditItemRow()" class="ln-add-btn" title="Add this item">+</button>
+                </div>
+                <div id="editQtlRow" style="display:none; align-items:center; gap:8px; margin-top:6px; font-size:0.8rem; color:var(--text-muted);">
+                    <span>Or enter in Quintal</span>
+                    <input type="number" id="editAddItemQtl" min="0" step="any" placeholder="Qtl" style="width:110px;" oninput="onEditQtlInput()" aria-label="Quantity in quintals">
+                    <span id="editQtlHint"></span>
                 </div>
 
                 <!-- Discount / direct Total override — either one scales every
@@ -3490,6 +3505,15 @@ if (localStorage.getItem('sds_theme') === 'dark') {
             <div class="col-2" id="editTotalWrap" style="background: var(--bg-input); padding: 12px 14px; border-radius: 16px; border:none;">
                 <span style="color:var(--text-muted); font-size:0.85rem;">New Total:</span>
                 <span id="editTotal" style="font-weight:bold; font-size:1.1rem; color:var(--accent); margin-left:6px;">&#8377;0.00</span>
+                <div id="editTaxSummary" style="font-size:0.8rem; color:var(--text-muted); margin-top:4px;"></div>
+            </div>
+
+            <div class="col-2" id="editTransportPaidWrap" style="display:none;">
+                <label>Transport paid by us (&#8377;) <span style="font-weight:400; color:var(--text-muted); font-size:0.75rem;">&mdash; booked as an expense, not on the bill</span></label>
+                <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                    <input type="number" id="editTransportAmt" placeholder="0" min="0" step="any" style="flex:1; min-width:120px;">
+                    <select id="editTransportAcc" style="flex:1; min-width:150px;"></select>
+                </div>
             </div>
 
             <!-- Payments already recorded against this invoice. Shown here so
@@ -3558,6 +3582,6 @@ if (localStorage.getItem('sds_theme') === 'dark') {
 
 <script src="pdf-engine.js?v=1"></script>
 <script src="pdf-reports.js?v=8"></script>
-<script src="app.js?v=140"></script>
+<script src="app.js?v=142"></script>
 </body>
 </html>
