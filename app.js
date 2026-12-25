@@ -2925,7 +2925,7 @@
         // calls closePanel() — e.g. the Users permission check — pops
         // exactly this one entry instead of the one underneath it.
         navPushState(() => closePanelUI(previousGroupId));
-        if (id === 'panelVoucher') toggleVoucherMode();
+        if (id === 'panelVoucher') { if (!postEditOpening) exitPostEditMode(); toggleVoucherMode(); }
         if (id === 'panelPayments') renderCashList('Payment');
         if (id === 'panelReceipts') renderCashList('Receipt');
         if (id === 'panelDealerScheme') dsRender();
@@ -3012,6 +3012,7 @@
     // panel was opened directly from a dashboard shortcut).
     function closePanel() { history.back(); }
     function closePanelUI(previousGroupId) {
+        exitPostEditMode();
         hideAllMenus();
         if (previousGroupId) {
             currentGroup = previousGroupId;
@@ -4888,6 +4889,75 @@
     // validation paths — whatever path it takes, this always re-enables
     // the button once it settles.
     let postVoucherInFlight = false;
+    // ---- Edit a voucher inside the Post Voucher page ----
+    // Sales, Purchase, Payment and Receipt open here, pre-filled; Save then
+    // updates that same voucher (same number) instead of creating a new one.
+    let postEditTxnId = null, postEditOpening = false;
+    const POST_EDIT_TYPES = ['Sales', 'Purchase', 'Payment', 'Receipt'];
+
+    function exitPostEditMode() {
+        if (postEditTxnId === null) return;
+        postEditTxnId = null;
+        const $ = id => document.getElementById(id);
+        $('vType').disabled = false;
+        $('vEditBanner').style.display = 'none';
+        $('postVoucherBtn').innerText = 'Post Voucher Entry';
+        currentVoucherItems = []; renderTempItems();
+        ['vAmount', 'vNarration', 'vNarrationMain', 'vTransportAmt', 'vPartySearch'].forEach(i => { $(i).value = ''; });
+        $('vParty').value = ''; $('vPartyClearBtn').style.display = 'none';
+        $('vSubLedger').value = ''; $('vRefInvoice').value = '';
+        $('vDate').valueAsDate = new Date();
+        toggleVoucherMode();
+    }
+
+    function openVoucherForEdit(txn) {
+        const $ = id => document.getElementById(id);
+        postEditOpening = true;
+        try { openPanel('panelVoucher'); } finally { postEditOpening = false; }
+        postEditTxnId = txn.id;
+        $('vType').value = txn.type; toggleVoucherMode();
+        $('vType').disabled = true;
+        $('vDate').value = txn.date;
+        $('vParty').value = txn.partyId || '';
+        $('vPartySearch').value = txn.partyName || '';
+        $('vPartyClearBtn').style.display = txn.partyId ? 'block' : 'none';
+        updateSchemeTick();
+        if (txn.type === 'Payment' || txn.type === 'Receipt') {
+            populateRefInvoices();
+            const ref = $('vRefInvoice');
+            if (txn.refInvoiceId) {
+                if (![...ref.options].some(o => o.value == txn.refInvoiceId)) {
+                    ref.insertAdjacentHTML('beforeend', `<option value="${txn.refInvoiceId}">${escapeHtml(txn.refInvoiceNo || '')}</option>`);
+                }
+                ref.value = txn.refInvoiceId;
+            }
+            $('vAmount').value = txn.grandTotal;
+            $('vAccount').value = txn.accountId || '';
+            $('vNarration').value = txn.narration || '';
+        } else {
+            $('vTaxType').value = txn.taxType || (txn.rateMode === 'EXEMPT' ? 'EXEMPT' : 'INTRA');
+            onRateModeChange();
+            currentVoucherItems = (txn.items || []).map(it => ({
+                itemId: it.itemId, name: it.name, hsn: it.hsn, uom: it.uom, qty: it.qty,
+                inclRate: it.inclRate, gstRate: it.gstRate, masterRateAtSale: it.masterRateAtSale,
+                enteredQty: it.enteredQty, enteredUnit: it.enteredUnit, enteredRate: it.enteredRate
+            }));
+            renderTempItems();
+            $('vSubLedger').value = txn.subLedger || '';
+            $('vNarrationMain').value = txn.narration || '';
+            if (txn.type === 'Sales') $('vInScheme').checked = txn.inScheme !== false;
+            if (txn.type === 'Purchase') {
+                const tr = transactions.find(t => t.linkedPurchaseId == txn.id);
+                $('vTransportAmt').value = tr ? tr.grandTotal : '';
+                if (tr) $('vTransportAcc').value = tr.accountId;
+            }
+        }
+        $('vSettleWrap').style.display = 'none';   // payments are changed from the Payment/Receipt vouchers
+        $('postVoucherBtn').innerText = 'Update Voucher';
+        $('vEditBanner').innerText = `Editing ${txn.invNo} \u2014 Update Voucher saves your changes to this same voucher.`;
+        $('vEditBanner').style.display = 'block';
+    }
+
     async function postVoucherGuarded() {
         if (postVoucherInFlight) return;
         postVoucherInFlight = true;
@@ -4988,7 +5058,9 @@
             let refInvNo = '';
             if (refInvId) {
                 const inv = transactions.find(t => t.id == refInvId);
-                const due = invoiceOutstanding(inv);
+                const editOld = postEditTxnId !== null ? transactions.find(t => t.id == postEditTxnId) : null;
+                // While editing, this voucher's own old amount is not "used up" yet.
+                const due = invoiceOutstanding(inv) + ((editOld && editOld.refInvoiceId == inv.id) ? editOld.grandTotal : 0);
                 if (amount > due + 0.001) {
                     return alert(`Amount exceeds outstanding of \u20B9${due.toLocaleString('en-IN', {minimumFractionDigits: 2})} on ${inv.invNo}.`);
                 }
@@ -5023,6 +5095,19 @@
                 cashTxn.subLedger = category || '';
             }
 
+            if (postEditTxnId !== null && !customNoPartyDef) {
+                const old = transactions.find(t => t.id == postEditTxnId);
+                if (old) {
+                    Object.assign(old, { date: cashTxn.date, accountId: cashTxn.accountId, accountName: cashTxn.accountName,
+                        refInvoiceId: cashTxn.refInvoiceId, refInvoiceNo: cashTxn.refInvoiceNo, narration: cashTxn.narration,
+                        partyId: cashTxn.partyId, partyName: cashTxn.partyName, grandTotal: amount });
+                    localStorage.setItem('tally_mob_db', JSON.stringify(transactions));
+                    syncCloud();
+                    exitPostEditMode();
+                    finishEdit(old);
+                    return;
+                }
+            }
             transactions.push(cashTxn);
             localStorage.setItem('tally_mob_db', JSON.stringify(transactions));
             syncCloud();
@@ -5232,6 +5317,24 @@
         const rateMode = currentRateMode();
         const isRawPurchase = (type === 'RawPurchase');
 
+        // Editing: put the old voucher's stock back first, so the stock check
+        // below sees what is really available. Restored on any early exit.
+        const editTxn = postEditTxnId !== null ? transactions.find(t => t.id == postEditTxnId) : null;
+        const stockBackup = editTxn ? JSON.stringify(stockItems) : null;
+        if (editTxn) {
+            const grossNew = currentVoucherItems.reduce((a, l) => a + l.qty * l.inclRate, 0);
+            const settled = transactions.filter(t => t.refInvoiceId == editTxn.id).reduce((a, c) => a + c.grandTotal, 0);
+            if (settled > 0 && grossNew < settled - 0.001) {
+                return alert(`New total \u20B9${money(grossNew)} is less than \u20B9${money(settled)} already settled by linked payments. Adjust or delete those first.`);
+            }
+            const d0 = stockDirection(editTxn.type);
+            (editTxn.items || []).forEach(line => {
+                const it = stockItems.find(x => x.id == line.itemId);
+                if (it) it.qty += d0 * line.qty;
+            });
+        }
+        const undoStock = () => { if (stockBackup) stockItems = JSON.parse(stockBackup); };
+
         // Stock check — Sales no longer blocks an oversell outright. If any
         // line would take an item's stock below zero, warn with exactly how
         // short it is and let the person decide: Cancel keeps the voucher
@@ -5249,12 +5352,12 @@
                 const proceed = await confirmAsync(
                     `This sale goes below available stock:\n\n${shortages.join('\n')}\n\nPost it anyway? Stock will show negative until you purchase more.`
                 );
-                if (!proceed) return;
+                if (!proceed) { undoStock(); return; }
             }
         }
 
         const transport = (type === 'Purchase' || isRawPurchase) ? readTransport('vTransportAmt', 'vTransportAcc') : { amt: 0 };
-        if (!transport) return;
+        if (!transport) { undoStock(); return; }
 
         // Adjust Stock — Raw Purchase behaves exactly like a Purchase (stock
         // goes up), it just lands specifically on the raw seed item selected
@@ -5291,9 +5394,9 @@
 
         const invPrefix = type === 'Sales' ? 'INV' : isRawPurchase ? 'RPUR' : 'PUR';
         const counterKey = type === 'Sales' ? 'Sales' : isRawPurchase ? 'RawPurchase' : 'Purchase';
-        const txn = {
+        let txn = {
             id: newId(transactions),
-            invNo: nextVoucherNo(counterKey, invPrefix, null, document.getElementById('vDate').value),
+            invNo: editTxn ? editTxn.invNo : nextVoucherNo(counterKey, invPrefix, null, document.getElementById('vDate').value),
             date: document.getElementById('vDate').value,
             type: type,
             rawPurchase: isRawPurchase,
@@ -5310,6 +5413,21 @@
             grandTotal: grandTotal
         };
 
+        if (editTxn) {
+            // Keep the voucher's own id/number/extras (discount, lot links); replace what the page edits.
+            const keepDiscount = Number(editTxn.discount) || 0;
+            const { id: _i, invNo: _n, ...fresh } = txn;
+            Object.assign(editTxn, fresh);
+            if (!('inScheme' in fresh)) delete editTxn.inScheme;
+            if (keepDiscount > 0) editTxn.grandTotal = Math.max(0, grandTotal - keepDiscount);
+            txn = editTxn;
+            syncEditTransport(txn, transport);
+            localStorage.setItem('tally_mob_db', JSON.stringify(transactions));
+            syncCloud();
+            exitPostEditMode();
+            finishEdit(txn);
+            return;
+        }
         transactions.push(txn);
         localStorage.setItem('tally_mob_db', JSON.stringify(transactions));
         syncCloud();
@@ -5936,6 +6054,7 @@
             alert("Journal entries can't be edited directly yet — delete this one and post a new one instead.");
             return;
         }
+        if (POST_EDIT_TYPES.includes(txn.type) && !txn.rawPurchase) { openVoucherForEdit(txn); return; }
         navPushState(closeEditModalUI);
         const adjMode = document.getElementById('editAdjustMode');
         editDiscountAmount = 0;   // never carry a discount between vouchers
