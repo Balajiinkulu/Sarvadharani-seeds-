@@ -1577,6 +1577,8 @@ if (localStorage.getItem('sds_theme') === 'dark') {
         <div style="font-size:0.8rem; color:var(--text-muted); margin-bottom:14px;">
             A lot groups raw seed of one variety bought from several growers. Drying and processing happen per lot.
         </div>
+        <button type="button" class="btn-inline" onclick="resetLotNumbers()" style="width:auto; padding:8px 12px; font-size:0.8rem; margin-bottom:10px; margin-right:6px;">Reset lot numbers</button>
+        <button type="button" class="btn-inline" onclick="renumberLotsByFY()" style="width:auto; padding:8px 12px; font-size:0.8rem; margin-bottom:10px; margin-right:6px;">Renumber existing lots now</button>
         <button type="button" class="btn-inline" onclick="assignLotsToOldPurchases()" style="width:auto; padding:8px 12px; font-size:0.8rem; margin-bottom:10px;">Assign lots to earlier raw purchases</button>
         <form id="seedLotForm" onsubmit="return saveSeedLot(event)" style="grid-template-columns:1fr;">
             <div class="form-grid">
@@ -1633,6 +1635,7 @@ if (localStorage.getItem('sds_theme') === 'dark') {
             <button type="submit" id="slSubmitBtn">Save Lot</button>
             <button type="button" class="btn-inline" id="slCancelBtn" style="display:none;" onclick="cancelSeedLotEdit()">Cancel Edit</button>
         </form>
+        <div style="margin-top:18px; margin-bottom:8px;"><label style="font-size:0.75rem;">Show</label><select id="lotYearFilter" onchange="renderSeedLots()"><option value="all">All lots</option></select></div>
         <div class="table-responsive" style="margin-top:18px;">
             <table>
                 <thead><tr><th>Lot No.</th><th>Variety</th><th>Class</th><th>Status</th><th>Raw Qty</th><th>Lot Capacity</th><th>Action</th></tr></thead>
@@ -3583,6 +3586,6 @@ if (localStorage.getItem('sds_theme') === 'dark') {
 
 <script src="pdf-engine.js?v=1"></script>
 <script src="pdf-reports.js?v=8"></script>
-<script src="app.js?v=143"></script>
+<script src="app.js?v=149"></script>
 </body>
 </html>

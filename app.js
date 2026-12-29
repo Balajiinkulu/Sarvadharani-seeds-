@@ -156,7 +156,7 @@
             CLOUD_DOC.set({
                 parties, stockItems, accounts,
                 stockGroups, ledgerGroups, refCounter, subLedgers,
-                customVoucherTypes, userRoles, updatedAt: Date.now()
+                customVoucherTypes, userRoles, lotResetAt, updatedAt: Date.now()
             }, { merge: true }).catch(err => console.error('Cloud sync failed:', err));
         }, 400);
         syncTxnsCloud();
@@ -251,6 +251,10 @@
         refCounter = data.refCounter || { Payment: 0, Receipt: 0 };
         subLedgers = data.subLedgers || [];
         userRoles = data.userRoles || {};
+        if (typeof data.lotResetAt === 'number' && data.lotResetAt > lotResetAt) {
+            lotResetAt = data.lotResetAt;
+            localStorage.setItem('sds_lot_reset_at', String(lotResetAt));
+        }
 
         localStorage.setItem('tally_mob_refcounter', JSON.stringify(refCounter));
         localStorage.setItem('tally_mob_subledgers', JSON.stringify(subLedgers));
@@ -1221,6 +1225,24 @@
         return s;
     }
 
+    // Financial year (Apr-Mar) a lot belongs to, from its opened date, else from the
+    // month-year inside its number. Returns the starting calendar year, or null.
+    // Lot serial restarts only when an admin taps "Reset lot numbers". Lot ids are
+    // creation timestamps, so a lot created after the reset has id > lotResetAt and
+    // counts in the new series; older lots keep their numbers.
+    let lotResetAt = parseInt(localStorage.getItem('sds_lot_reset_at'), 10) || 0;
+    function lotFyStart(l) { return Number(l.id) > lotResetAt ? 1 : 0; }   // which series a lot belongs to
+
+    async function resetLotNumbers() {
+        if (!isAdmin()) return alert('Only an admin can reset lot numbers.');
+        if (!(await confirmAsync('Reset lot numbers?\n\nThe next lot you create will be numbered 001 again. Existing lots keep their current numbers.', { okText: 'Reset to 001', danger: false }))) return;
+        lotResetAt = Date.now();
+        localStorage.setItem('sds_lot_reset_at', String(lotResetAt));
+        syncCloud();
+        autoFillLotNo();
+        alert('Done. The next lot will be numbered 001.');
+    }
+
     function nextLotNumberFor(variety, dateStr) {
         const code = varietyCode(variety);
         if (!code) return '';
@@ -1231,17 +1253,20 @@
         if (isNaN(d.getTime())) d = new Date();
         const mm = String(d.getMonth() + 1).padStart(2, '0');
         const yyyy = d.getFullYear();
-        // Count every lot of this variety, whatever month it was opened in,
-        // and continue from the highest number actually used \u2014 counting
-        // lots would repeat a number if an earlier lot were ever deleted.
+        // One running serial across ALL varieties, restarting on the month chosen in Seed Lots (default April): continue from the highest number used in that year \u2014
+        // counting lots would repeat a number if an earlier lot were deleted.
+        const fy = 1;   // a lot being created now is always in the newest series
         let highest = 0;
         seedLots.forEach(l => {
-            if (varietyCode(l.variety) !== code) return;
+            if (lotFyStart(l) !== fy) return;
             const m = String(l.lotNo || '').match(/\/(\d+)\s*$/);
             if (m) highest = Math.max(highest, parseInt(m[1], 10));
         });
-        const seq = String(highest + 1).padStart(3, '0');
-        return `SDS/${code}/${mm}-${yyyy}/${seq}`;
+        // Never hand out a number that already exists (possible right after a reset).
+        let n = highest + 1, no;
+        do { no = `SDS/${code}/${mm}-${yyyy}/${String(n).padStart(3, '0')}`; n++; }
+        while (seedLots.some(l => String(l.lotNo).toLowerCase() === no.toLowerCase()));
+        return no;
     }
 
     // Fills the lot-number box as the variety/date are typed, unless the
@@ -1331,7 +1356,7 @@
 
     // One lot = one variety from one farmer, so the same variety bought from
     // different farmers gets different lot numbers.
-    function planLot(name, qtl, date, farmerId) {
+    function planLot(name, qtl, date, farmerId, forceNew) {
         const item = { name };
         const code = varietyCode(item.name);
         const open = seedLots
@@ -1341,11 +1366,12 @@
             const c = lotCapacity(l.id);
             return c.maxQtl == null || c.used + qtl <= c.maxQtl + 0.0001;
         });
-        if (room) return { lot: room };
+        if (room && !forceNew) return { lot: room };
         // shortcut: new lots start as Large/Medium (20,000 kg); change the crop category in Seed Lots for small-seeded crops.
         const maxQtl = LOT_MAX_KG.LARGE / 100;
         if (qtl > maxQtl) return { error: `This purchase (${qtl} qtl) is more than the maximum lot size of ${maxQtl} qtl. Enter it as two or more purchases so each fits in a lot.` };
-        return { newLotNo: nextLotNumberFor(item.name, date), variety: item.name, date, farmerId: farmerId ? String(farmerId) : '' };
+        return { newLotNo: nextLotNumberFor(item.name, date), variety: item.name, date, farmerId: farmerId ? String(farmerId) : '',
+                 fullLot: open[0] && !room ? open[0] : null };
     }
 
     // Gives a lot to raw purchases entered before lots were automatic, oldest
@@ -1412,8 +1438,8 @@
             const plan = planRpLot();
             if (!plan) { el.innerText = ''; return; }
             el.innerHTML = plan.error ? `<span style="color:var(--danger); font-weight:600;">${escapeHtml(plan.error)}</span>`
-                : plan.lot ? `<span style="color:var(--text-muted);">Will go into this farmer's lot <b>${escapeHtml(plan.lot.lotNo)}</b>.</span>`
-                : `<span style="color:var(--text-muted);">A new lot <b>${escapeHtml(plan.newLotNo)}</b> will be opened for this farmer.</span>`;
+                : plan.lot ? `<span style="color:var(--text-muted);">This farmer's lot <b>${escapeHtml(plan.lot.lotNo)}</b> has space (${lotCapacity(plan.lot.id).remaining == null ? '' : (lotCapacity(plan.lot.id).remaining * 100).toLocaleString('en-IN', { maximumFractionDigits: 0 }) + ' kg left'}). You will be asked: add to it or open a new lot.</span>`
+                : `<span style="color:var(--text-muted);">${plan.fullLot ? `Lot <b>${escapeHtml(plan.fullLot.lotNo)}</b> has no room for this much, so a` : 'A'} new lot <b>${escapeHtml(plan.newLotNo)}</b> will be opened for this farmer.</span>`;
             return;
         }
         if (!sel || !sel.value) { el.innerText = ''; return; }
@@ -1543,6 +1569,48 @@
         return false;
     }
 
+    // One-time tidy-up: renumber every existing lot as 001, 002... per financial
+    // year (oldest first), keeping the variety and month-year part of its number.
+    // Purchases, drying and processing entries are renamed along with it.
+    async function renumberLotsByFY() {
+        if (!isAdmin()) return alert('Only an admin can renumber lots.');
+        const sorted = seedLots.slice().sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')) || a.id - b.id);
+        const counters = {}, plan = [];
+        for (const l of sorted) {
+            const fy = lotFyStart(l);
+            if (fy === null) continue;
+            counters[fy] = (counters[fy] || 0) + 1;
+            const seq = String(counters[fy]).padStart(3, '0');
+            const base = /\/\d+\s*$/.test(l.lotNo) ? l.lotNo.replace(/\d+\s*$/, '') : l.lotNo + '/';
+            const next = base + seq;
+            if (next !== l.lotNo) plan.push({ l, next });
+        }
+        if (!plan.length) return alert('Lot numbers are already in order.');
+        const list = plan.slice(0, 12).map(p => `${p.l.lotNo}  \u2192  ${p.next}`).join('\n') + (plan.length > 12 ? `\n...and ${plan.length - 12} more` : '');
+        if (!(await confirmAsync(`Renumber ${plan.length} lot(s)?\n\n${list}\n\nIf bags or labels are already printed with the old numbers, they will no longer match. This cannot be undone.`))) return;
+        const taken = new Set(seedLots.map(l => l.lotNo.toLowerCase()));
+        // Two-pass so a lot taking another lot's old number can never clash midway.
+        const olds = plan.map(p => p.l.lotNo);
+        plan.forEach((p, i) => {
+            transactions.forEach(t => {
+                if (t.lotId != p.l.id) return;
+                t.lotNo = p.next;
+                if (t.processedLotNo && t.processedLotNo.startsWith(olds[i] + '-P')) t.processedLotNo = p.next + t.processedLotNo.slice(olds[i].length);
+            });
+            p.l.lotNo = p.next;
+        });
+        if (new Set(seedLots.map(l => l.lotNo.toLowerCase())).size !== seedLots.length) {
+            alert('Renumbering would create a duplicate lot number, so nothing was changed. Please reload the app.');
+            return;
+        }
+        localStorage.setItem('tally_mob_db', JSON.stringify(transactions));
+        localStorage.setItem('tally_mob_seedlots', JSON.stringify(seedLots));
+        syncCloud();
+        renderSeedLots();
+        populateLotDropdowns();
+        alert(`${plan.length} lot(s) renumbered.`);
+    }
+
     function editSeedLot(id) {
         const l = lotById(id);
         if (!l) return;
@@ -1601,15 +1669,37 @@
         return 'Raw In';
     }
 
+    // Financial year (Apr-Mar) of a lot, as its starting year, from its date or its number.
+    function lotFinYear(l) {
+        let m = String(l.date || '').match(/^(\d{4})-(\d{2})/), y, mo;
+        if (m) { y = +m[1]; mo = +m[2]; }
+        else { m = String(l.lotNo || '').match(/\/(\d{2})-(\d{4})\//); if (!m) return null; mo = +m[1]; y = +m[2]; }
+        return mo >= 4 ? y : y - 1;
+    }
+
     function renderSeedLots() {
         const body = document.getElementById('seedLotsBody');
         if (!body) return;
-        if (seedLots.length === 0) {
-            body.innerHTML = '<tr><td colspan="7" style="text-align:center; color:var(--text-muted);">No lots yet. Create one above.</td></tr>';
+        // "Show" filter: all lots, one financial year, or before/after the last reset.
+        const sel = document.getElementById('lotYearFilter');
+        if (sel) {
+            const keep = sel.value || 'all';
+            const years = [...new Set(seedLots.map(lotFinYear).filter(y => y !== null))].sort((a, b) => b - a);
+            sel.innerHTML = '<option value="all">All lots</option>'
+                + years.map(y => `<option value="fy${y}">${fyLabel(y)}</option>`).join('')
+                + (lotResetAt ? '<option value="new">Since last reset</option><option value="old">Before last reset</option>' : '');
+            sel.value = [...sel.options].some(o => o.value === keep) ? keep : 'all';
+        }
+        const f = sel ? sel.value : 'all';
+        const shown = seedLots.filter(l => f === 'all' ? true
+            : f === 'new' ? lotFyStart(l) === 1 : f === 'old' ? lotFyStart(l) === 0
+            : lotFinYear(l) === Number(f.slice(2)));
+        if (seedLots.length === 0 || shown.length === 0) {
+            body.innerHTML = `<tr><td colspan="7" style="text-align:center; color:var(--text-muted);">${seedLots.length ? 'No lots in this selection.' : 'No lots yet. Create one above.'}</td></tr>`;
             return;
         }
-        body.innerHTML = [...seedLots]
-            .sort((a, b) => String(b.lotNo).localeCompare(String(a.lotNo)))
+        body.innerHTML = [...shown]
+            .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')) || b.id - a.id)
             .map(l => {
                 const st = lotStatus(l.id);
                 return `<tr>
@@ -2701,17 +2791,22 @@
         const r = appConfirmResolve;
         appConfirmResolve = null;
         history.back();
-        if (r) r(result);
+        if (r) r(result === false && appConfirmTri ? 'other' : result);
     }
     // Destructive confirmations look different from routine ones: the
     // action button turns red and reads "Delete" rather than a neutral
     // "OK", so the dialog itself signals what's about to happen instead of
     // relying on the person having read the sentence above it.
+    // tri: the second button answers 'other'; dismissing the box (Back) still answers false.
+    let appConfirmTri = false;
     function confirmAsync(message, opts) {
         return new Promise(resolve => {
             appConfirmResolve = resolve;
             document.getElementById('appConfirmText').textContent = message;
             const okBtn = document.getElementById('appConfirmOkBtn');
+            appConfirmTri = !!(opts && opts.tri);
+            const cb = document.getElementById('appConfirmCancelBtn');
+            if (cb) cb.textContent = (opts && opts.cancelText) || 'Cancel';
             // Auto-detected from the wording, so every existing delete call
             // gets the treatment without needing to be updated one by one.
             const danger = (opts && opts.danger !== undefined)
@@ -7779,6 +7874,19 @@
             autoPlan = planRpLot();
             if (!autoPlan) return alert("Please select the raw item being purchased.");
             if (autoPlan.error) return alert(autoPlan.error);
+            if (autoPlan.lot) {
+                const cap = lotCapacity(autoPlan.lot.id);
+                const kg = q => (q * 100).toLocaleString('en-IN', { maximumFractionDigits: 0 });
+                const ans = await confirmAsync(
+                    `This farmer's lot ${autoPlan.lot.lotNo} already has ${kg(cap.used)} kg`
+                    + (cap.maxQtl == null ? '' : ` and ${kg(cap.remaining)} kg of space left`) + `.\n\nThis purchase is ${kg(rpQuintals())} kg. Add it to this lot, or open a new lot?`,
+                    { okText: 'Add to this lot', cancelText: 'Create new lot', tri: true, danger: false });
+                if (ans === false) return;   // dismissed: nothing is posted
+                if (ans === 'other') {
+                    autoPlan = planLot(stockItems.find(x => x.id == itemId).name, rpQuintals(), document.getElementById('rpDate').value, partyId, true);
+                    if (autoPlan.error) return alert(autoPlan.error);
+                }
+            }
             chosenLotId = autoPlan.lot ? String(autoPlan.lot.id) : '';   // a brand-new lot can't be over its cap
         }
         // A lot total in quintals can't be built from bags without knowing
