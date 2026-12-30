@@ -57,6 +57,25 @@
 
   /* --------------------------------------------------------- tiny pdf core */
 
+  /* Faint grey logo watermark drawn behind every page. watermark.png is black with
+     low alpha; it is flattened onto white here and stored once as a grey image
+     that all pages share. If it hasn't loaded, pages are simply made without it. */
+  var WM = null;
+  (function loadWatermark() {
+    try {
+      var img = new Image();
+      img.onload = function () {
+        var w = 320, h = Math.round(img.naturalHeight * w / img.naturalWidth);
+        var c = document.createElement('canvas'); c.width = w; c.height = h;
+        var g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, w, h); g.drawImage(img, 0, 0, w, h);
+        var d = g.getImageData(0, 0, w, h).data, hex = '';
+        for (var i = 0; i < d.length; i += 4) hex += (d[i] < 16 ? '0' : '') + d[i].toString(16);
+        WM = { w: w, h: h, hex: hex + '>' };
+      };
+      img.src = 'watermark.png';
+    } catch (e) { WM = null; }
+  })();
+
   function Doc() {
     this.pages = [];
     this.buf = '';
@@ -110,13 +129,27 @@
     objs[3] = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>';
     objs[4] = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>';
     var id = 5;
+    var wm = WM, imgId = 5 + nPages * 2;
     this.pages.forEach(function (content) {
       var cid = id++, pid = id++;
+      if (wm) {
+        // 60% of the page width, centred a little above the middle, drawn first (behind everything).
+        var dw = self.W * 0.6, dh = dw * wm.h / wm.w;
+        content = 'q ' + dw.toFixed(2) + ' 0 0 ' + dh.toFixed(2) + ' ' + ((self.W - dw) / 2).toFixed(2) + ' ' +
+          ((self.H - dh) * 0.55).toFixed(2) + ' cm /Im1 Do Q\n' + content;
+      }
       objs[cid] = '<< /Length ' + content.length + ' >>\nstream\n' + content + 'endstream';
       objs[pid] = '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ' + self.W.toFixed(2) + ' ' + self.H.toFixed(2) +
-        '] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents ' + cid + ' 0 R >>';
+        '] /Resources << /Font << /F1 3 0 R /F2 4 0 R >>' +
+        (wm ? ' /XObject << /Im1 ' + imgId + ' 0 R >>' : '') + ' >> /Contents ' + cid + ' 0 R >>';
       pageIds.push(pid);
     });
+    if (wm) {
+      objs[imgId] = '<< /Type /XObject /Subtype /Image /Width ' + wm.w + ' /Height ' + wm.h +
+        ' /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /ASCIIHexDecode /Length ' + wm.hex.length +
+        ' >>\nstream\n' + wm.hex + '\nendstream';
+      id = imgId + 1;
+    }
     objs[2] = '<< /Type /Pages /Count ' + nPages + ' /Kids [' +
       pageIds.map(function (p) { return p + ' 0 R'; }).join(' ') + '] >>';
 
